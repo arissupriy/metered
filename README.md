@@ -174,6 +174,19 @@ async def handle_quota_warning(target: str, plan_name: str, usage_ratio: float, 
 
 ---
 
+## 📊 Performance & Benchmarks
+
+Metered is built to sustain massive concurrency. Below is a benchmark result using `locust` against the `fastapi_saas.py` example (which includes dynamic Redis Quotas, Rate Limits, and Event Dispatching):
+
+```text
+Type     Name                                           # reqs      # fails |    Avg     Min     Max    Med |   req/s  failures/s
+--------|---------------------------------------------------------------------------------------------------|--------|-----------
+GET      /premium-data                                    7865     0(0.00%) |    104       2     349    100 |  530.32        0.00
+```
+*(Tested with 100 concurrent headless users. Zero failures or unhandled exceptions).*
+
+---
+
 ## 🌍 Global Middleware
 If you want to apply limits globally rather than per-route, `metered` exports standard middlewares.
 
