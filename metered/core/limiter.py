@@ -20,4 +20,8 @@ class Metered:
         self.quota_backend = quota_backend or backend
         self.global_identifier = global_identifier
         self.events = EventDispatcher()
-        self.quotas = QuotaEngine(self.quota_backend)
+        self.quotas = QuotaEngine(self.quota_backend, self.events)
+        
+        from ..analytics.tracker import UsageTracker
+        from ..analytics.models import AnalyticsConfig
+        self.analytics = UsageTracker(self.quota_backend, AnalyticsConfig())

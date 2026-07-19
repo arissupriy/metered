@@ -41,6 +41,10 @@ def apply(self: Metered, *rules: Union[Limit, Quota]) -> Callable:
                         plan_name=rule.plan_name,
                         cost=cost
                     )
+                    
+                # Track analytics usage if request goes through
+                if result.allowed:
+                    await self.analytics.track(identifier, cost)
                 
                 if not result.allowed:
                     headers = {

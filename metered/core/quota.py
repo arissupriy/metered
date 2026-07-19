@@ -1,13 +1,15 @@
 from typing import Any, Optional
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from .types import QuotaRule, IdentifierType, LimitResult
+from .types import QuotaRule, IdentifierType, LimitResult, Strategy
 from .backends import BaseBackend
+from ..hooks.events import EventDispatcher
 import time
 
 class QuotaEngine:
-    def __init__(self, backend: BaseBackend):
+    def __init__(self, backend: BaseBackend, events: Optional[EventDispatcher] = None):
         self.backend = backend
+        self.events = events
         # In a real distributed environment, plans would be stored in the DB/Redis.
         # For simplicity, we cache them in memory per instance for quick lookup.
         self._plans: dict[str, dict[str, QuotaRule]] = {}  # target -> plan_name -> rule
@@ -98,12 +100,29 @@ class QuotaEngine:
         
         key = f"quota:{target}:{plan_name}"
         
-        # We reuse the backend's FIXED_WINDOW strategy for quotas (monthly window)
-        from .types import Strategy
-        return await self.backend.evaluate(
+        result = await self.backend.evaluate(
             key=key,
             max_tokens=rule.limit,
             period=period,
             cost=cost,
             strategy=Strategy.FIXED_WINDOW
         )
+        
+        if result.allowed and self.events:
+            usage_ratio = (rule.limit - result.remaining) / rule.limit
+            for event_name in self.events.handlers:
+                if event_name.startswith("quota_warning_"):
+                    try:
+                        threshold = float(event_name.split("_")[-1])
+                        # Basic check: trigger if usage >= threshold
+                        if usage_ratio >= threshold:
+                            self.events.dispatch(event_name, {
+                                "target": target,
+                                "plan_name": plan_name,
+                                "usage_ratio": usage_ratio,
+                                "remaining": result.remaining
+                            })
+                    except ValueError:
+                        pass
+                        
+        return result

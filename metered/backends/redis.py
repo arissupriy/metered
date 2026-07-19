@@ -173,3 +173,24 @@ class RedisBackend(BaseBackend):
             retry_after = (pttl / 1000.0) if not allowed else 0.0
             
         return LimitResult(bool(allowed), int(remaining), reset_at, retry_after)
+        
+    async def push_event(self, queue: str, event_name: str, payload: dict[str, Any]) -> None:
+        import json
+        data = {
+            "event": event_name,
+            "payload": payload,
+            "timestamp": time.time()
+        }
+        await self.client.lpush(queue, json.dumps(data))
+        
+    async def pop_event(self, queue: str, timeout: int = 0) -> Any:
+        # BRPOP returns a tuple (queue_name, data)
+        result = await self.client.brpop(queue, timeout=timeout)
+        if result:
+            return result[1]
+        return None
+        
+    async def increment_usage(self, key: str, cost: int, retention_days: int) -> None:
+        await self.client.incrby(key, cost)
+        # Only set expire if it's a new key, or we can just always set it
+        await self.client.expire(key, retention_days * 86400)

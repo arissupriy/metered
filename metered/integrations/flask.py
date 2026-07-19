@@ -33,6 +33,10 @@ def apply_flask(self: Metered, *rules: Union[Limit, Quota]) -> Callable:
                         cost=cost
                     )
                     
+                # Track analytics usage if request goes through
+                if result.allowed:
+                    await self.analytics.track(identifier, cost)
+                    
                 if not result.allowed:
                     exception = TooManyRequests(
                         description="Rate limit exceeded" if isinstance(rule, Limit) else "Quota exceeded"
