@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "metered"
+version = "0.1.0"
+description = "Production-grade rate limiting and quota tracking"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+fastapi = ["fastapi>=0.100", "httpx2"]
+redis = ["redis[hiredis]>=4.0"]
+flask = ["flask>=2.0", "werkzeug>=2.0"]
+dashboard = ["starlette-admin", "plotly"]
+dev = ["pytest", "pytest-asyncio", "mypy", "httpx2", "fakeredis", "lupa"]
+full = ["metered[redis,fastapi,flask,dashboard,dev]"]
