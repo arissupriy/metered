@@ -9,7 +9,7 @@ description = "Enterprise-grade, asynchronous rate limiting and quota management
 readme = "README.md"
 requires-python = ">=3.8"
 authors = [
-    { name = "Aris Supriyanto", email = "arissupriy@gmail.com" }
+    { name = "Aris Supriyanto", email = "aris.jrj@gmail.com" }
 ]
 keywords = ["rate-limit", "quota", "fastapi", "flask", "redis", "asyncio", "llm-cost"]
 classifiers = [
