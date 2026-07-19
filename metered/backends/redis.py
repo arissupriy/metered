@@ -139,6 +139,34 @@ else
 end
 """
 
+
+SLIDING_WINDOW_COUNTER_LUA = """
+local curr_key = KEYS[1]
+local prev_key = KEYS[2]
+local cost = tonumber(ARGV[1])
+local max_tokens = tonumber(ARGV[2])
+local period_ms = tonumber(ARGV[3])
+local elapsed_ms = tonumber(ARGV[4])
+
+local curr_count = tonumber(redis.call('GET', curr_key) or '0')
+local prev_count = tonumber(redis.call('GET', prev_key) or '0')
+
+-- Weight: how far into the current window we are (0.0 = just started, 1.0 = about to roll)
+local weight = 1.0 - (elapsed_ms / period_ms)
+if weight < 0 then weight = 0 end
+local estimated = math.floor(prev_count * weight) + curr_count
+
+if estimated + cost > max_tokens then
+    local retry_ms = period_ms - elapsed_ms
+    if retry_ms < 0 then retry_ms = 0 end
+    return {0, math.max(0, max_tokens - estimated), math.ceil(retry_ms)}
+end
+
+redis.call('INCRBY', curr_key, cost)
+redis.call('PEXPIRE', curr_key, math.ceil(period_ms * 2))
+return {1, max_tokens - (estimated + cost), 0}
+"""
+
 class RedisBackend(BaseBackend):
     def __init__(self, redis_client: Any) -> None:
         self.client = redis_client
@@ -147,6 +175,7 @@ class RedisBackend(BaseBackend):
             Strategy.TOKEN_BUCKET: self.client.register_script(TOKEN_BUCKET_LUA),
             Strategy.SLIDING_WINDOW: self.client.register_script(SLIDING_WINDOW_LUA),
             Strategy.LEAKY_BUCKET: self.client.register_script(LEAKY_BUCKET_LUA),
+            Strategy.SLIDING_WINDOW_COUNTER: self.client.register_script(SLIDING_WINDOW_COUNTER_LUA),
         }
 
     async def evaluate(self, key: str, max_tokens: int, period: float, cost: int, strategy: Strategy) -> LimitResult:
@@ -175,6 +204,20 @@ class RedisBackend(BaseBackend):
                 random_id = f"{uuid.uuid4()}:{time.time_ns()}"
                 allowed, remaining, pttl = await script(keys=[key], args=[cost, max_tokens, period, now, random_id])
                 reset_at = now + period
+                retry_after = (pttl / 1000.0) if not allowed else 0.0
+
+            elif strategy == Strategy.SLIDING_WINDOW_COUNTER:
+                # Bucket key is segmented by current window (floor to period)
+                period_ms = period * 1000
+                window_id = int(now / period)
+                curr_key = f"{key}:swc:curr:{window_id}"
+                prev_key = f"{key}:swc:prev:{window_id - 1}"
+                elapsed_ms = (now - (window_id * period)) * 1000
+                allowed, remaining, pttl = await script(
+                    keys=[curr_key, prev_key],
+                    args=[cost, max_tokens, period_ms, elapsed_ms]
+                )
+                reset_at = (window_id + 1) * period
                 retry_after = (pttl / 1000.0) if not allowed else 0.0
                 
             return LimitResult(bool(allowed), int(remaining), reset_at, retry_after)

@@ -13,6 +13,8 @@ class InMemoryBackend(BaseBackend):
         self._token_bucket: Dict[str, Tuple[float, float]] = {}
         self._sliding_window: Dict[str, List[float]] = {}
         self._leaky_bucket: Dict[str, Tuple[float, float]] = {}
+        # Sliding Window Counter: (prev_count, curr_count, window_start)
+        self._sliding_window_counter: Dict[str, Tuple[int, int, float]] = {}
         self._locks: Dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._plans_cache: Dict[str, Dict[str, dict]] = defaultdict(dict)
         self._cleanup_interval = cleanup_interval
@@ -46,6 +48,8 @@ class InMemoryBackend(BaseBackend):
                     return self._eval_sliding(key, max_tokens, period, cost, now)
                 elif strategy == Strategy.LEAKY_BUCKET:
                     return self._eval_leaky(key, max_tokens, period, cost, now)
+                elif strategy == Strategy.SLIDING_WINDOW_COUNTER:
+                    return self._eval_sliding_counter(key, max_tokens, period, cost, now)
                 raise ValueError(f"Unknown strategy: {strategy}")
             finally:
                 # Prevent lock buildup
@@ -136,6 +140,47 @@ class InMemoryBackend(BaseBackend):
         retry_after = (water + cost - max_tokens) / leak_rate
         return LimitResult(False, int(max_tokens - water), now + period, retry_after)
     
+    def _eval_sliding_counter(
+        self, key: str, max_tokens: int, period: float, cost: int, now: float
+    ) -> LimitResult:
+        """Sliding Window Counter: interpolates previous + current window counts.
+        
+        Approximation formula:
+            estimated_count = prev_count * (1 - elapsed/period) + curr_count
+        Memory: O(1) per key (2 integers + 1 float).
+        """
+        state = self._sliding_window_counter.get(key)
+        
+        if state is None:
+            prev_count, curr_count, window_start = 0, 0, now
+        else:
+            prev_count, curr_count, window_start = state
+            elapsed = now - window_start
+            if elapsed < 0:
+                elapsed = 0  # Clock skew protection
+            if elapsed >= period:
+                # Roll the window forward
+                periods_elapsed = int(elapsed / period)
+                if periods_elapsed >= 2:
+                    prev_count, curr_count = 0, 0
+                else:
+                    prev_count = curr_count
+                    curr_count = 0
+                window_start = window_start + periods_elapsed * period
+        
+        elapsed_in_window = now - window_start
+        weight = 1.0 - (elapsed_in_window / period)
+        estimated = int(prev_count * weight) + curr_count
+        
+        reset_at = window_start + period
+        if estimated + cost > max_tokens:
+            retry_after = max(0.0, reset_at - now)
+            return LimitResult(False, max(0, max_tokens - estimated), reset_at, retry_after)
+        
+        curr_count += cost
+        self._sliding_window_counter[key] = (prev_count, curr_count, window_start)
+        return LimitResult(True, max_tokens - (estimated + cost), reset_at, 0.0)
+
     def _cleanup_expired(self, now: float) -> None:
         """Remove stale data to prevent memory leaks."""
         max_period = 3600.0
@@ -151,6 +196,10 @@ class InMemoryBackend(BaseBackend):
         self._leaky_bucket = {
             k: v for k, v in self._leaky_bucket.items()
             if now - v[1] < max_period
+        }
+        self._sliding_window_counter = {
+            k: v for k, v in self._sliding_window_counter.items()
+            if now - v[2] < max_period
         }
         
         window_start = now - max_period
