@@ -199,9 +199,20 @@ class RedisBackend(BaseBackend):
         # BRPOP returns a tuple (queue_name, data)
         result = await self.client.brpop(queue, timeout=timeout)
         if result:
-            return result[1]
+            data = result[1]
+            unique_id = str(uuid.uuid4())
+            await self.client.setex(f"event:{unique_id}", 30, data)
+            return (unique_id, data)
         return None
-        
+
+    async def ack_event(self, unique_id: str) -> None:
+        await self.client.delete(f"event:{unique_id}")
+
+    async def nack_event(self, unique_id: str, requeue: bool = True) -> None:
+        data = await self.client.get(f"event:{unique_id}")
+        await self.client.delete(f"event:{unique_id}")
+        if requeue and data:
+            await self.client.lpush("metered_events", data)
     async def increment_usage(self, key: str, cost: int, retention_days: int) -> None:
         await self.client.incrby(key, cost)
         # Only set expire if it's a new key, or we can just always set it
