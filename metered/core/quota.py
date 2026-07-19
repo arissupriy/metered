@@ -42,20 +42,47 @@ class QuotaEngine:
         # TODO: Persist plan config to backend
 
     def _get_next_reset(self, rule: QuotaRule, now: Optional[datetime] = None) -> float:
+        import calendar
+        from datetime import timedelta, datetime as dt, time
+        
         if now is None:
-            now = datetime.now(ZoneInfo(rule.timezone))
+            now = dt.now(ZoneInfo(rule.timezone))
             
-        # Simplistic logic for demonstration (assuming monthly for now)
-        if rule.reset_period == "monthly":
-            # Next month, day `reset_day`, 00:00:00
-            if now.month == 12:
-                next_reset = now.replace(year=now.year + 1, month=1, day=rule.reset_day, hour=0, minute=0, second=0, microsecond=0)
-            else:
-                next_reset = now.replace(month=now.month + 1, day=rule.reset_day, hour=0, minute=0, second=0, microsecond=0)
+        tz = now.tzinfo
+        
+        if rule.reset_period == "daily":
+            next_date = now.date() + timedelta(days=1)
+            next_reset = dt.combine(next_date, time.min, tzinfo=tz)
             return next_reset.timestamp()
             
-        # Fallback to simple +30 days if unrecognized
-        return now.timestamp() + (30 * 24 * 3600)
+        elif rule.reset_period == "weekly":
+            days_ahead = 7 - now.weekday()
+            next_date = now.date() + timedelta(days=days_ahead)
+            next_reset = dt.combine(next_date, time.min, tzinfo=tz)
+            return next_reset.timestamp()
+            
+        elif rule.reset_period == "monthly":
+            target_year, target_month = now.year, now.month
+            
+            if now.day >= rule.reset_day:
+                if target_month == 12:
+                    target_month, target_year = 1, target_year + 1
+                else:
+                    target_month += 1
+                    
+            _, max_days = calendar.monthrange(target_year, target_month)
+            target_day = min(rule.reset_day, max_days)
+            
+            next_date = now.date().replace(year=target_year, month=target_month, day=target_day)
+            next_reset = dt.combine(next_date, time.min, tzinfo=tz)
+            return next_reset.timestamp()
+            
+        elif rule.reset_period == "yearly":
+            next_date = now.date().replace(year=now.year + 1, month=1, day=1)
+            next_reset = dt.combine(next_date, time.min, tzinfo=tz)
+            return next_reset.timestamp()
+            
+        raise ValueError(f"Unknown reset_period: {rule.reset_period}")
 
     async def check_quota(self, target: str, plan_name: str, cost: int = 1) -> LimitResult:
         if target not in self._plans or plan_name not in self._plans[target]:
