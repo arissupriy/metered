@@ -1,0 +1,10 @@
+site_name: Metered
+site_description: Production-grade rate limiting and quota tracking for Python web frameworks.
+theme:
+  name: material
+  palette:
+    scheme: default
+    primary: indigo
+    accent: indigo
+nav:
+  - Home: index.md
