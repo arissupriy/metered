@@ -15,6 +15,16 @@
   - Sliding Window (High precision, dynamic costs)
   - Fixed Window (Standard quota tracking)
   - Leaky Bucket (Strict egress shaping)
+
+### 📊 Detailed Comparison of the Algorithms
+
+| Algorithm | Traffic Handling | Memory Usage | Implementation Complexity | Best Used For |
+| :--- | :--- | :--- | :--- | :--- |
+| **Token Bucket** | Allows controlled bursts | Low (stores 2 numbers per client) | Moderate | General-purpose APIs |
+| **Leaky Bucket** | Enforces a smooth, fixed output rate | Low (bounded queue size) | Moderate | Data egress or traffic shaping |
+| **Fixed Window Counter** | Prone to boundary bursts | Minimal (1 integer counter) | Very Low | Simple internal or low-scale apps |
+| **Sliding Window Log** | Perfectly accurate | Very High (stores every timestamp) | High | High-security endpoints (e.g., login, MFA) |
+| **Sliding Window Counter** | Approximated accuracy, smooths boundaries | Low (stores adjacent window counts) | Moderate | Large distributed systems |
 - **Dynamic Costing**: Perfect for GenAI/LLM wrappers—calculate the cost (tokens) of a request dynamically at runtime.
 - **Quota Persistence**: Define limits like "10,000 tokens per month" that survive app restarts and synchronize globally via Redis.
 - **Event-Driven Architecture**: Native webhook/event dispatcher with DLQ (Dead Letter Queue), exponential backoff, and strict event throttling to prevent spam when quotas are breached.
