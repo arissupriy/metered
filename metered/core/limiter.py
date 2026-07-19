@@ -1,4 +1,5 @@
 import asyncio
+import math
 from typing import Optional, Callable, Any, Union
 from .types import Limit, LimitResult, IdentifierType, QuotaRule, QuotaConfig, Strategy
 from .backends import BaseBackend
@@ -117,15 +118,23 @@ class Metered:
                     
                 result = await self.apply(request, rule)
                 if not result.allowed:
+                    headers = {
+                        "X-RateLimit-Limit": str(max_tokens),
+                        "X-RateLimit-Remaining": str(result.remaining),
+                        "X-RateLimit-Reset": str(int(result.reset_at)),
+                        "Retry-After": str(math.ceil(result.retry_after))
+                    }
                     try:
                         from fastapi import HTTPException
-                        raise HTTPException(status_code=429, detail="Rate limit exceeded")
+                        raise HTTPException(status_code=429, detail="Rate limit exceeded", headers=headers)
                     except ImportError:
                         pass
                     
                     try:
                         from werkzeug.exceptions import TooManyRequests
-                        raise TooManyRequests("Rate limit exceeded")
+                        exception = TooManyRequests("Rate limit exceeded")
+                        exception.headers = headers # type: ignore
+                        raise exception
                     except ImportError:
                         pass
                         
@@ -170,15 +179,22 @@ class Metered:
                     
                 result = await self.apply(request, rule)
                 if not result.allowed:
+                    headers = {
+                        "X-RateLimit-Remaining": str(result.remaining),
+                        "X-RateLimit-Reset": str(int(result.reset_at)),
+                        "Retry-After": str(math.ceil(result.retry_after))
+                    }
                     try:
                         from fastapi import HTTPException
-                        raise HTTPException(status_code=429, detail="Quota exceeded")
+                        raise HTTPException(status_code=429, detail="Quota exceeded", headers=headers)
                     except ImportError:
                         pass
                     
                     try:
                         from werkzeug.exceptions import TooManyRequests
-                        raise TooManyRequests("Quota exceeded")
+                        exception = TooManyRequests("Quota exceeded")
+                        exception.headers = headers # type: ignore
+                        raise exception
                     except ImportError:
                         pass
                         
