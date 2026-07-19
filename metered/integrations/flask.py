@@ -1,3 +1,4 @@
+import asyncio
 from functools import wraps
 from typing import Callable, Any, Union
 from flask import request
@@ -5,7 +6,7 @@ from werkzeug.exceptions import TooManyRequests
 from metered.core.types import Limit, Quota
 from metered.core.limiter import Metered
 
-def apply_flask(self: Metered, *rules: Union[Limit, Quota]) -> Callable:
+def apply(self: Metered, *rules: Union[Limit, Quota]) -> Callable:
     def decorator(func: Callable) -> Callable:
         @wraps(func)
         async def wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -18,7 +19,7 @@ def apply_flask(self: Metered, *rules: Union[Limit, Quota]) -> Callable:
                 cost = rule.cost(request) if callable(rule.cost) else rule.cost
                 
                 if isinstance(rule, Limit):
-                    key = f"rl:{identifier}:{func.__name__}"
+                    key = f"rl:{identifier}:{func.__name__}:{rule.period_seconds}:{rule.strategy.value}"
                     result = await self.backend.evaluate(
                         key=key,
                         max_tokens=rule.max_tokens,
@@ -49,9 +50,11 @@ def apply_flask(self: Metered, *rules: Union[Limit, Quota]) -> Callable:
                     }
                     raise exception
             
-            return await func(*args, **kwargs)
+            if asyncio.iscoroutinefunction(func):
+                return await func(*args, **kwargs)
+            return func(*args, **kwargs)
         return wrapper
     return decorator
 
 # Monkey patch Metered class for flask
-Metered.apply_flask = apply_flask # type: ignore
+Metered.apply = apply # type: ignore

@@ -1,3 +1,4 @@
+import asyncio
 from functools import wraps
 from typing import Callable, Any, Union
 from fastapi import Request, HTTPException, status
@@ -11,7 +12,7 @@ def apply(self: Metered, *rules: Union[Limit, Quota]) -> Callable:
             request = kwargs.get("request")
             if not request:
                 for arg in args:
-                    if isinstance(arg, Request):
+                    if hasattr(arg, "client"):
                         request = arg
                         break
             
@@ -20,14 +21,25 @@ def apply(self: Metered, *rules: Union[Limit, Quota]) -> Callable:
             
             for rule in rules:
                 if isinstance(rule.identifier, Callable):
-                    identifier = rule.identifier(request)
+                    identifier_res = rule.identifier(request)
+                    if asyncio.iscoroutine(identifier_res):
+                        identifier = await identifier_res
+                    else:
+                        identifier = identifier_res
                 else:
                     identifier = request.client.host if request.client else "unknown"
                 
-                cost = rule.cost(request) if callable(rule.cost) else rule.cost
+                if callable(rule.cost):
+                    cost_res = rule.cost(request)
+                    if asyncio.iscoroutine(cost_res):
+                        cost = await cost_res
+                    else:
+                        cost = cost_res
+                else:
+                    cost = rule.cost
                 
                 if isinstance(rule, Limit):
-                    key = f"rl:{identifier}:{func.__name__}"
+                    key = f"rl:{identifier}:{func.__name__}:{rule.period_seconds}:{rule.strategy.value}"
                     result = await self.backend.evaluate(
                         key=key,
                         max_tokens=rule.max_tokens,

@@ -15,10 +15,10 @@ if current then
     return {1, tonumber(ARGV[2]) - tonumber(current) - tonumber(ARGV[1]), redis.call("PTTL", KEYS[1])}
 else
     if tonumber(ARGV[1]) > tonumber(ARGV[2]) then
-        return {0, tonumber(ARGV[2]), tonumber(ARGV[3]) * 1000}
+        return {0, tonumber(ARGV[2]), math.floor(tonumber(ARGV[3]) * 1000)}
     end
-    redis.call("SET", KEYS[1], tonumber(ARGV[1]), "PX", tonumber(ARGV[3]) * 1000)
-    return {1, tonumber(ARGV[2]) - tonumber(ARGV[1]), tonumber(ARGV[3]) * 1000}
+    redis.call("SET", KEYS[1], tonumber(ARGV[1]), "PX", math.floor(tonumber(ARGV[3]) * 1000))
+    return {1, tonumber(ARGV[2]) - tonumber(ARGV[1]), math.floor(tonumber(ARGV[3]) * 1000)}
 end
 """
 

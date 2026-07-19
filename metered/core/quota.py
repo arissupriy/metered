@@ -96,7 +96,7 @@ class QuotaEngine:
         # Calculate period dynamically based on reset logic
         now = datetime.now(ZoneInfo(rule.timezone))
         reset_at = self._get_next_reset(rule, now)
-        period = reset_at - now.timestamp()
+        period = int(reset_at - now.timestamp())
         
         key = f"quota:{target}:{plan_name}"
         
