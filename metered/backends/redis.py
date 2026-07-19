@@ -172,7 +172,7 @@ class RedisBackend(BaseBackend):
                 retry_after = (pttl / 1000.0) if not allowed else 0.0
                 
             elif strategy == Strategy.SLIDING_WINDOW:
-                random_id = str(uuid.uuid4())
+                random_id = f"{uuid.uuid4()}:{time.time_ns()}"
                 allowed, remaining, pttl = await script(keys=[key], args=[cost, max_tokens, period, now, random_id])
                 reset_at = now + period
                 retry_after = (pttl / 1000.0) if not allowed else 0.0
