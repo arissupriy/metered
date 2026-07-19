@@ -1,5 +1,5 @@
 from .core.limiter import Metered
-from .core.types import Limit, Quota, QuotaRule, LimitResult, Strategy, IdentifierType
+from .core.types import Limit, QuotaConfig, QuotaRule, LimitResult, Strategy, IdentifierType
 from .backends.memory import InMemoryBackend
 from .backends.redis import RedisBackend
 
@@ -7,7 +7,7 @@ from .backends.redis import RedisBackend
 __all__ = [
     "Metered",
     "Limit",
-    "Quota",
+    "QuotaConfig",
     "QuotaRule",
     "LimitResult",
     "Strategy",

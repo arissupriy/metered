@@ -42,7 +42,7 @@ class QuotaRule:
     cost: Union[int, str] = 1
 
 @dataclass
-class Quota:
+class QuotaConfig:
     plan_name: str
     identifier: Union[IdentifierType, Callable[[Any], str]] = IdentifierType.USER_ID
     cost: Union[Callable[[Any], int], int] = 1

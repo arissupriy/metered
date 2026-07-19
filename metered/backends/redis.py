@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Optional
 import time
 import math
 import uuid
@@ -206,3 +206,33 @@ class RedisBackend(BaseBackend):
         await self.client.incrby(key, cost)
         # Only set expire if it's a new key, or we can just always set it
         await self.client.expire(key, retention_days * 86400)
+
+    async def push_plan(self, target: str, plan_name: str, limit: int, reset_period: str, identifier_type: str, reset_day: int, timezone: str) -> None:
+        key = f"metered:plan:{target}:{plan_name}"
+        data = {
+            "limit": str(limit),
+            "reset_period": reset_period,
+            "identifier_type": identifier_type,
+            "reset_day": str(reset_day),
+            "timezone": timezone
+        }
+        await self.client.hset(key, mapping=data)
+
+    async def pull_plan(self, target: str, plan_name: str) -> Optional[dict]:
+        key = f"metered:plan:{target}:{plan_name}"
+        data = await self.client.hgetall(key)
+        if not data:
+            return None
+        
+        # Redis hgetall returns bytes if not decode_responses=True, but we assume it might be strings or bytes
+        # Let's decode if needed
+        def _decode(val):
+            return val.decode('utf-8') if isinstance(val, bytes) else val
+            
+        return {
+            "limit": int(_decode(data.get(b"limit", data.get("limit", 0)))),
+            "reset_period": _decode(data.get(b"reset_period", data.get("reset_period", ""))),
+            "identifier_type": _decode(data.get(b"identifier_type", data.get("identifier_type", ""))),
+            "reset_day": int(_decode(data.get(b"reset_day", data.get("reset_day", 1)))),
+            "timezone": _decode(data.get(b"timezone", data.get("timezone", "UTC")))
+        }

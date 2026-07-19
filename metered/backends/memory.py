@@ -14,6 +14,7 @@ class InMemoryBackend(BaseBackend):
         self._sliding_window: Dict[str, List[float]] = {}
         self._leaky_bucket: Dict[str, Tuple[float, float]] = {}
         self._locks: Dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._plans_cache: Dict[str, Dict[str, dict]] = defaultdict(dict)
         self._cleanup_interval = cleanup_interval
         self._last_cleanup = time.time()
     
@@ -159,3 +160,15 @@ class InMemoryBackend(BaseBackend):
             ]
             if not self._sliding_window[key]:
                 del self._sliding_window[key]
+
+    async def push_plan(self, target: str, plan_name: str, limit: int, reset_period: str, identifier_type: str, reset_day: int, timezone: str) -> None:
+        self._plans_cache[target][plan_name] = {
+            "limit": limit,
+            "reset_period": reset_period,
+            "identifier_type": identifier_type,
+            "reset_day": reset_day,
+            "timezone": timezone
+        }
+
+    async def pull_plan(self, target: str, plan_name: str) -> Optional[dict]:
+        return self._plans_cache.get(target, {}).get(plan_name)

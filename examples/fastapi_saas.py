@@ -1,7 +1,6 @@
 import asyncio
 from fastapi import FastAPI, Request
-from metered import Metered, Limit, Quota, Strategy, IdentifierType, RedisBackend
-import metered.integrations.fastapi # triggers monkey patch
+from metered import Metered, Strategy, IdentifierType, RedisBackend
 from redis.asyncio import Redis
 
 app = FastAPI()
@@ -22,10 +21,8 @@ def get_user_id(request: Request) -> str:
 
 # Apply short-term rate limits + long-term quotas
 @app.get("/premium-data")
-@meter.apply(
-    Limit(max_tokens=10, period_seconds=1, strategy=Strategy.LEAKY_BUCKET, identifier=get_user_id),
-    Quota(plan_name="pro", identifier=get_user_id)
-)
+@meter.quota(plan_name="pro", identifier=get_user_id)
+@meter.limit(max_tokens=10, period=1, strategy=Strategy.LEAKY_BUCKET, identifier=get_user_id)
 async def get_data(request: Request):
     return {"data": "This is premium content!"}
 

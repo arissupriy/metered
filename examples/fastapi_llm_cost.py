@@ -1,6 +1,5 @@
 from fastapi import FastAPI, Request
-from metered import Metered, Limit, Quota, IdentifierType, RedisBackend, Strategy
-import metered.integrations.fastapi
+from metered import Metered, IdentifierType, RedisBackend, Strategy
 from redis.asyncio import Redis
 
 app = FastAPI()
@@ -31,10 +30,8 @@ async def startup():
 # 1. Rate Limit: Max 500 AI tokens per minute (burst protection)
 # 2. Quota: Max 10,000 AI tokens per month (billing boundary)
 @app.post("/v1/completions")
-@meter.apply(
-    Limit(max_tokens=500, period_seconds=60, strategy=Strategy.TOKEN_BUCKET, identifier=get_api_key, cost=calculate_llm_cost),
-    Quota(plan_name="llm_basic", identifier=get_api_key, cost=calculate_llm_cost)
-)
+@meter.quota(plan_name="llm_basic", identifier=get_api_key, cost=calculate_llm_cost)
+@meter.limit(max_tokens=500, period=60, strategy=Strategy.TOKEN_BUCKET, identifier=get_api_key, cost=calculate_llm_cost)
 async def generate_text(request: Request):
     # If the request makes it here, they have enough tokens/quota
     return {"generated_text": "This is a dummy AI response."}
