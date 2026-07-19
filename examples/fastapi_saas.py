@@ -1,6 +1,7 @@
 import asyncio
 from fastapi import FastAPI, Request
 from metered import Metered, Limit, Quota, Strategy, IdentifierType, RedisBackend
+import metered.integrations.fastapi # triggers monkey patch
 from redis.asyncio import Redis
 
 app = FastAPI()
@@ -25,7 +26,7 @@ def get_user_id(request: Request) -> str:
     Limit(max_tokens=10, period_seconds=1, strategy=Strategy.LEAKY_BUCKET, identifier=get_user_id),
     Quota(plan_name="pro", identifier=get_user_id)
 )
-async def get_data():
+async def get_data(request: Request):
     return {"data": "This is premium content!"}
 
 @app.on_event("startup")
@@ -35,7 +36,8 @@ async def on_startup():
         target="default_user",
         plan_name="pro",
         limit=100000,
-        reset_period="monthly"
+        reset_period="monthly",
+        identifier_type=IdentifierType.API_KEY
     )
     
     # Configure persistent event outbox
