@@ -50,12 +50,12 @@ local new_tokens = math.min(max_tokens, tokens + (elapsed * rate))
 
 if new_tokens >= cost then
     new_tokens = new_tokens - cost
-    redis.call('HSET', key, 'tokens', new_tokens, 'last_refill', now)
+    redis.call('HSET', key, 'tokens', tostring(new_tokens), 'last_refill', tostring(now))
     redis.call('EXPIRE', key, math.ceil(period_sec))
-    return {1, new_tokens, 0}
+    return {1, math.floor(new_tokens), 0}
 else
     local wait = (cost - new_tokens) / rate
-    return {0, new_tokens, wait * 1000}
+    return {0, math.floor(new_tokens), math.ceil(wait * 1000)}
 end
 """
 
@@ -78,7 +78,8 @@ for i, member in ipairs(dropped) do
     end
 end
 
-if dropped_cost > 0 then
+local sum_exists = redis.call('EXISTS', key .. ':sum')
+if sum_exists == 1 and dropped_cost > 0 then
     local current_sum_val = tonumber(redis.call('GET', key .. ':sum') or "0")
     if current_sum_val - dropped_cost < 0 then
         redis.call('SET', key .. ':sum', 0)
@@ -96,7 +97,7 @@ if current_sum + cost <= max_tokens then
     redis.call('EXPIRE', key .. ':sum', math.ceil(period) + 1)
     return {1, max_tokens - (current_sum + cost), 0}
 else
-    return {0, max_tokens - current_sum, period * 1000}
+    return {0, max_tokens - current_sum, math.ceil(period * 1000)}
 end
 """
 
@@ -129,12 +130,12 @@ water = math.max(0, water - leaked)
 
 if water + cost <= capacity then
     water = water + cost
-    redis.call('HSET', key, 'water', water, 'last_leak', now)
+    redis.call('HSET', key, 'water', tostring(water), 'last_leak', tostring(now))
     redis.call('EXPIRE', key, math.ceil(period_sec))
-    return {1, capacity - water, 0}
+    return {1, math.floor(capacity - water), 0}
 else
     local wait = (water + cost - capacity) / leak_rate
-    return {0, capacity - water, wait * 1000}
+    return {0, math.floor(capacity - water), math.ceil(wait * 1000)}
 end
 """
 
@@ -159,23 +160,31 @@ class RedisBackend(BaseBackend):
             
         script = self._scripts[strategy]
         
-        if strategy == Strategy.FIXED_WINDOW:
-            allowed, remaining, pttl = await script(keys=[key], args=[cost, max_tokens, period])
-            reset_at = now + (pttl / 1000.0)
-            retry_after = (pttl / 1000.0) if not allowed else 0.0
-        
-        elif strategy in (Strategy.TOKEN_BUCKET, Strategy.LEAKY_BUCKET):
-            allowed, remaining, pttl = await script(keys=[key], args=[cost, max_tokens, period, now])
-            reset_at = now + period
-            retry_after = (pttl / 1000.0) if not allowed else 0.0
+        try:
+            if strategy == Strategy.FIXED_WINDOW:
+                allowed, remaining, pttl = await script(keys=[key], args=[cost, max_tokens, period])
+                reset_at = now + (pttl / 1000.0)
+                retry_after = (pttl / 1000.0) if not allowed else 0.0
             
-        elif strategy == Strategy.SLIDING_WINDOW:
-            random_id = str(uuid.uuid4())
-            allowed, remaining, pttl = await script(keys=[key], args=[cost, max_tokens, period, now, random_id])
-            reset_at = now + period
-            retry_after = (pttl / 1000.0) if not allowed else 0.0
+            elif strategy in (Strategy.TOKEN_BUCKET, Strategy.LEAKY_BUCKET):
+                allowed, remaining, pttl = await script(keys=[key], args=[cost, max_tokens, period, now])
+                reset_at = now + period
+                retry_after = (pttl / 1000.0) if not allowed else 0.0
+                
+            elif strategy == Strategy.SLIDING_WINDOW:
+                random_id = str(uuid.uuid4())
+                allowed, remaining, pttl = await script(keys=[key], args=[cost, max_tokens, period, now, random_id])
+                reset_at = now + period
+                retry_after = (pttl / 1000.0) if not allowed else 0.0
+                
+            return LimitResult(bool(allowed), int(remaining), reset_at, retry_after)
             
-        return LimitResult(bool(allowed), int(remaining), reset_at, retry_after)
+        except Exception as e:
+            import logging
+            logging.getLogger("metered").error(f"Redis backend evaluation failed: {e}")
+            # Fail-safe mode: reject request on Redis failure to prevent abuse,
+            # or allow it if you prefer high-availability. Here we follow fail-safe:
+            return LimitResult(False, 0, now + period, period)
         
     async def push_event(self, queue: str, event_name: str, payload: dict[str, Any]) -> None:
         import json
