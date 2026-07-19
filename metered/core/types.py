@@ -8,6 +8,13 @@ class Strategy(str, Enum):
     SLIDING_WINDOW = "sliding_window"
     LEAKY_BUCKET = "leaky_bucket"
 
+class IdentifierType(str, Enum):
+    API_KEY = "api_key"
+    USER_ID = "user_id"
+    IP_ADDRESS = "ip_address"
+    CUSTOM_HEADER = "custom_header"
+    CUSTOM_FUNCTION = "custom_function"
+
 @dataclass
 class LimitResult:
     allowed: bool
@@ -20,5 +27,22 @@ class Limit:
     max_tokens: int
     period_seconds: float
     strategy: Strategy
-    identifier: Callable[[Any], str]
+    identifier: Union[IdentifierType, Callable[[Any], str]] = IdentifierType.IP_ADDRESS
+    header_name: Optional[str] = None
+    cost: Union[Callable[[Any], int], int] = 1
+
+@dataclass
+class QuotaRule:
+    plan_name: str
+    limit: int
+    reset_period: str
+    reset_day: int = 1
+    timezone: str = "UTC"
+    identifier_type: IdentifierType = IdentifierType.USER_ID
+    cost: Union[int, str] = 1
+
+@dataclass
+class Quota:
+    plan_name: str
+    identifier: Union[IdentifierType, Callable[[Any], str]] = IdentifierType.USER_ID
     cost: Union[Callable[[Any], int], int] = 1

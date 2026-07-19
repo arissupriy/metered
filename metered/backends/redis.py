@@ -1,5 +1,7 @@
 from typing import Any
 import time
+import math
+import uuid
 from metered.core.backends import BaseBackend
 from metered.core.types import LimitResult, Strategy
 
@@ -20,20 +22,154 @@ else
 end
 """
 
+TOKEN_BUCKET_LUA = """
+local key = KEYS[1]
+local cost = tonumber(ARGV[1])
+local max_tokens = tonumber(ARGV[2])
+local period_sec = tonumber(ARGV[3])
+local now = tonumber(ARGV[4])
+
+local tokens = redis.call('HGET', key, 'tokens')
+local last_refill = redis.call('HGET', key, 'last_refill')
+
+if not tokens then
+    tokens = max_tokens
+    last_refill = now
+else
+    tokens = tonumber(tokens)
+    last_refill = tonumber(last_refill)
+end
+
+if last_refill > now then
+    last_refill = now
+end
+
+local elapsed = now - last_refill
+local rate = max_tokens / period_sec
+local new_tokens = math.min(max_tokens, tokens + (elapsed * rate))
+
+if new_tokens >= cost then
+    new_tokens = new_tokens - cost
+    redis.call('HSET', key, 'tokens', new_tokens, 'last_refill', now)
+    redis.call('EXPIRE', key, math.ceil(period_sec))
+    return {1, new_tokens, 0}
+else
+    local wait = (cost - new_tokens) / rate
+    return {0, new_tokens, wait * 1000}
+end
+"""
+
+SLIDING_WINDOW_LUA = """
+local key = KEYS[1]
+local cost = tonumber(ARGV[1])
+local max_tokens = tonumber(ARGV[2])
+local period = tonumber(ARGV[3])
+local now = tonumber(ARGV[4])
+local random_id = ARGV[5]
+
+local window_start = now - period
+local dropped = redis.call('ZRANGEBYSCORE', key, '-inf', window_start)
+local dropped_cost = 0
+
+for i, member in ipairs(dropped) do
+    local c = string.match(member, ":(%d+):")
+    if c then
+        dropped_cost = dropped_cost + tonumber(c)
+    end
+end
+
+if dropped_cost > 0 then
+    local current_sum_val = tonumber(redis.call('GET', key .. ':sum') or "0")
+    if current_sum_val - dropped_cost < 0 then
+        redis.call('SET', key .. ':sum', 0)
+    else
+        redis.call('DECRBY', key .. ':sum', dropped_cost)
+    end
+end
+redis.call('ZREMRANGEBYSCORE', key, '-inf', window_start)
+
+local current_sum = tonumber(redis.call('GET', key .. ':sum') or "0")
+if current_sum + cost <= max_tokens then
+    redis.call('ZADD', key, now, now .. ":" .. cost .. ":" .. random_id)
+    redis.call('INCRBY', key .. ':sum', cost)
+    redis.call('EXPIRE', key, math.ceil(period) + 1)
+    redis.call('EXPIRE', key .. ':sum', math.ceil(period) + 1)
+    return {1, max_tokens - (current_sum + cost), 0}
+else
+    return {0, max_tokens - current_sum, period * 1000}
+end
+"""
+
+LEAKY_BUCKET_LUA = """
+local key = KEYS[1]
+local cost = tonumber(ARGV[1])
+local capacity = tonumber(ARGV[2])
+local period_sec = tonumber(ARGV[3])
+local now = tonumber(ARGV[4])
+
+local water = redis.call('HGET', key, 'water')
+local last_leak = redis.call('HGET', key, 'last_leak')
+
+if not water then
+    water = 0
+    last_leak = now
+else
+    water = tonumber(water)
+    last_leak = tonumber(last_leak)
+end
+
+if last_leak > now then
+    last_leak = now
+end
+
+local elapsed = now - last_leak
+local leak_rate = capacity / period_sec
+local leaked = elapsed * leak_rate
+water = math.max(0, water - leaked)
+
+if water + cost <= capacity then
+    water = water + cost
+    redis.call('HSET', key, 'water', water, 'last_leak', now)
+    redis.call('EXPIRE', key, math.ceil(period_sec))
+    return {1, capacity - water, 0}
+else
+    local wait = (water + cost - capacity) / leak_rate
+    return {0, capacity - water, wait * 1000}
+end
+"""
+
 class RedisBackend(BaseBackend):
     def __init__(self, redis_client: Any) -> None:
         self.client = redis_client
-        self._fixed_script = self.client.register_script(FIXED_WINDOW_LUA)
+        self._scripts = {
+            Strategy.FIXED_WINDOW: self.client.register_script(FIXED_WINDOW_LUA),
+            Strategy.TOKEN_BUCKET: self.client.register_script(TOKEN_BUCKET_LUA),
+            Strategy.SLIDING_WINDOW: self.client.register_script(SLIDING_WINDOW_LUA),
+            Strategy.LEAKY_BUCKET: self.client.register_script(LEAKY_BUCKET_LUA),
+        }
 
     async def evaluate(self, key: str, max_tokens: int, period: float, cost: int, strategy: Strategy) -> LimitResult:
         now = time.time()
+        
+        if strategy not in self._scripts:
+            raise NotImplementedError(f"Strategy {strategy} not supported")
+            
+        script = self._scripts[strategy]
+        
         if strategy == Strategy.FIXED_WINDOW:
-            allowed, remaining, pttl = await self._fixed_script(
-                keys=[key],
-                args=[cost, max_tokens, period]
-            )
+            allowed, remaining, pttl = await script(keys=[key], args=[cost, max_tokens, period])
             reset_at = now + (pttl / 1000.0)
             retry_after = (pttl / 1000.0) if not allowed else 0.0
-            return LimitResult(bool(allowed), int(remaining), reset_at, retry_after)
+        
+        elif strategy in (Strategy.TOKEN_BUCKET, Strategy.LEAKY_BUCKET):
+            allowed, remaining, pttl = await script(keys=[key], args=[cost, max_tokens, period, now])
+            reset_at = now + period
+            retry_after = (pttl / 1000.0) if not allowed else 0.0
             
-        raise NotImplementedError(f"Strategy {strategy} in Redis not implemented in Phase 2 Alpha")
+        elif strategy == Strategy.SLIDING_WINDOW:
+            random_id = str(uuid.uuid4())
+            allowed, remaining, pttl = await script(keys=[key], args=[cost, max_tokens, period, now, random_id])
+            reset_at = now + period
+            retry_after = (pttl / 1000.0) if not allowed else 0.0
+            
+        return LimitResult(bool(allowed), int(remaining), reset_at, retry_after)
