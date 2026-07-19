@@ -149,6 +149,9 @@ class RedisBackend(BaseBackend):
         }
 
     async def evaluate(self, key: str, max_tokens: int, period: float, cost: int, strategy: Strategy) -> LimitResult:
+        if cost <= 0:
+            raise ValueError(f"Cost must be positive, got {cost}")
+            
         now = time.time()
         
         if strategy not in self._scripts:
